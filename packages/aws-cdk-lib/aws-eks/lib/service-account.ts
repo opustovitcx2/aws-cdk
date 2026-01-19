@@ -4,9 +4,10 @@ import { CfnPodIdentityAssociation, FargateCluster } from './index';
 import { KubernetesManifest } from './k8s-manifest';
 import {
   AddToPrincipalPolicyResult, IPrincipal, IRole, OpenIdConnectPrincipal, PolicyStatement, PrincipalPolicyFragment, Role,
-  ServicePrincipal,
+  ServicePrincipal, getOidcProviderIssuer,
 } from '../../aws-iam';
-import { CfnJson, Names } from '../../core';
+import { CfnJson, FeatureFlags, Names } from '../../core';
+import { EKS_USE_NATIVE_OIDC_PROVIDER } from '../../cx-api';
 
 /**
  * Enum representing the different identity types that can be used for a Kubernetes service account.
@@ -165,16 +166,24 @@ export class ServiceAccount extends Construct implements IPrincipal {
 
     let principal: IPrincipal;
     if (props.identityType !== IdentityType.POD_IDENTITY) {
+      const openIdConnectProvider = FeatureFlags.of(this).isEnabled(EKS_USE_NATIVE_OIDC_PROVIDER)
+        ? cluster.oidcProviderNative
+        : cluster.openIdConnectProvider;
+
+      const openIdConnectProviderIssuer = FeatureFlags.of(this).isEnabled(EKS_USE_NATIVE_OIDC_PROVIDER)
+        ? getOidcProviderIssuer(cluster.oidcProviderNative)
+        : cluster.openIdConnectProvider.openIdConnectProviderIssuer;
+
       /* Add conditions to the role to improve security. This prevents other pods in the same namespace to assume the role.
       * See documentation: https://docs.aws.amazon.com/eks/latest/userguide/create-service-account-iam-policy-and-role.html
       */
       const conditions = new CfnJson(this, 'ConditionJson', {
         value: {
-          [`${cluster.openIdConnectProvider.openIdConnectProviderIssuer}:aud`]: 'sts.amazonaws.com',
-          [`${cluster.openIdConnectProvider.openIdConnectProviderIssuer}:sub`]: `system:serviceaccount:${this.serviceAccountNamespace}:${this.serviceAccountName}`,
+          [`${openIdConnectProviderIssuer}:aud`]: 'sts.amazonaws.com',
+          [`${openIdConnectProviderIssuer}:sub`]: `system:serviceaccount:${this.serviceAccountNamespace}:${this.serviceAccountName}`,
         },
       });
-      principal = new OpenIdConnectPrincipal(cluster.openIdConnectProvider).withConditions({
+      principal = new OpenIdConnectPrincipal(openIdConnectProvider).withConditions({
         StringEquals: conditions,
       });
     } else {

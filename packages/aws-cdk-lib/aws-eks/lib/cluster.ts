@@ -15,7 +15,7 @@ import { KubernetesObjectValue } from './k8s-object-value';
 import { KubernetesPatch } from './k8s-patch';
 import { IKubectlProvider, KubectlProvider } from './kubectl-provider';
 import { Nodegroup, NodegroupOptions } from './managed-nodegroup';
-import { OpenIdConnectProvider } from './oidc-provider';
+import { OpenIdConnectProvider, OidcProviderNative } from './oidc-provider';
 import { BottleRocketImage } from './private/bottlerocket';
 import { ServiceAccount, ServiceAccountOptions } from './service-account';
 import { LifecycleLabel, renderAmazonLinuxUserData, renderBottlerocketUserData } from './user-data';
@@ -88,8 +88,14 @@ export interface ICluster extends IResource, ec2.IConnectable {
 
   /**
    * The Open ID Connect Provider of the cluster used to configure Service Accounts.
+   * @deprecated use `oidcProviderNative` instead
    */
   readonly openIdConnectProvider: iam.IOpenIdConnectProvider;
+
+  /**
+   * The Open ID Connect Provider of the cluster used to configure Service Accounts.
+   */
+  readonly oidcProviderNative: iam.IOIDCProviderRef;
 
   /**
    * The EKS Pod Identity Agent addon for the EKS cluster.
@@ -368,8 +374,18 @@ export interface ClusterAttributes {
    * You can either import an existing provider using `iam.OpenIdConnectProvider.fromProviderArn`,
    * or create a new provider using `new eks.OpenIdConnectProvider`
    * @default - if not specified `cluster.openIdConnectProvider` and `cluster.addServiceAccount` will throw an error.
+   * @deprecated Use `oidcProviderNative` instead.
    */
   readonly openIdConnectProvider?: iam.IOpenIdConnectProvider;
+
+  /**
+   * An Open ID Connect provider for this cluster that can be used to configure service accounts.
+   * You can either import an existing provider using `iam.OidcProviderNative.fromProviderArn`,
+   * or create a new provider using `new eks.OidcProviderNative`
+   * @default - if not specified `cluster.oidcProviderNative` and `cluster.addServiceAccount` will throw an error.
+   * [disable-awslint:prefer-ref-interface]
+   */
+  readonly oidcProviderNative?: iam.IOIDCProviderRef;
 
   /**
    * An AWS Lambda Layer which includes `kubectl` and Helm.
@@ -1157,7 +1173,11 @@ abstract class ClusterBase extends Resource implements ICluster {
   public abstract readonly kubectlMemory?: Size;
   public abstract readonly clusterHandlerSecurityGroup?: ec2.ISecurityGroup;
   public abstract readonly prune: boolean;
+  /**
+   * @deprecated Use `oidcProviderNative` instead.
+   */
   public abstract readonly openIdConnectProvider: iam.IOpenIdConnectProvider;
+  public abstract readonly oidcProviderNative: iam.IOIDCProviderRef;
   public abstract readonly awsAuth: AwsAuth;
 
   private _spotInterruptHandler?: HelmChart;
@@ -1538,6 +1558,11 @@ export class Cluster extends ClusterBase {
    * an Open ID Connect Provider instance
    */
   private _openIdConnectProvider?: iam.IOpenIdConnectProvider;
+
+  /**
+   * an Open ID Connect Provider instance
+   */
+  private _oidcProviderNative?: iam.IOIDCProviderRef;
 
   /**
    * an EKS Pod Identity Agent instance
@@ -2096,12 +2121,18 @@ export class Cluster extends ClusterBase {
   }
 
   /**
-   * An `OpenIdConnectProvider` resource associated with this cluster, and which can be used
+   * An `OpenIdConnectProvider` created via a custom resource associated with this cluster, and which can be used
    * to link this cluster to AWS IAM.
    *
    * A provider will only be defined if this property is accessed (lazy initialization).
+   *
+   * @deprecated use `oidcProviderNative` instead
    */
-  public get openIdConnectProvider() {
+  public get openIdConnectProvider(): iam.IOpenIdConnectProvider {
+    if (this._oidcProviderNative) {
+      throw new ValidationError('Cannot use both openIdConnectProvider and oidcProviderNative.', this);
+    }
+
     if (!this._openIdConnectProvider) {
       this._openIdConnectProvider = new OpenIdConnectProvider(this, 'OpenIdConnectProvider', {
         url: this.clusterOpenIdConnectIssuerUrl,
@@ -2109,6 +2140,20 @@ export class Cluster extends ClusterBase {
     }
 
     return this._openIdConnectProvider;
+  }
+
+  public get oidcProviderNative(): iam.IOIDCProviderRef {
+    if (this._openIdConnectProvider) {
+      throw new ValidationError('Cannot use both openIdConnectProvider and oidcProviderNative.', this);
+    }
+
+    if (!this._oidcProviderNative) {
+      this._oidcProviderNative = new OidcProviderNative(this, 'OidcProviderNative', {
+        url: this.clusterOpenIdConnectIssuerUrl,
+      });
+    }
+
+    return this._oidcProviderNative;
   }
 
   /**
@@ -2683,6 +2728,12 @@ class ImportedCluster extends ClusterBase {
     return this.props.openIdConnectProvider;
   }
 
+  public get oidcProviderNative(): iam.IOIDCProviderRef {
+    if (!this.props.oidcProviderNative) {
+      throw new ValidationError('"oidcProviderNative" is not defined for this imported cluster', this);
+    }
+    return this.props.oidcProviderNative;
+  }
   public get awsAuth(): AwsAuth {
     throw new ValidationError('"awsAuth" is not supported on imported clusters', this);
   }

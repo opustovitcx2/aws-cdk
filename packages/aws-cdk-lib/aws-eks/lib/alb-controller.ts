@@ -8,7 +8,8 @@ import * as iam from '../../aws-iam';
 
 // v2 - keep this import as a separate section to reduce merge conflict when forward merging with the v2 branch.
 
-import { Aws, Duration, Names, Stack, ValidationError } from '../../core';
+import { Aws, Duration, FeatureFlags, Names, Stack, ValidationError } from '../../core';
+import { EKS_USE_NATIVE_OIDC_PROVIDER } from '../../cx-api';
 
 /**
  * Controller version.
@@ -386,7 +387,11 @@ export class AlbController extends Construct {
 
     // the controller relies on permissions deployed using these resources.
     chart.node.addDependency(serviceAccount);
-    chart.node.addDependency(props.cluster.openIdConnectProvider);
+
+    const openIdConnectProvider = FeatureFlags.of(this).isEnabled(EKS_USE_NATIVE_OIDC_PROVIDER)
+      ? props.cluster.oidcProviderNative
+      : props.cluster.openIdConnectProvider;
+    chart.node.addDependency(openIdConnectProvider);
     if (props.cluster.authenticationMode != AuthenticationMode.API) {
       // ensure the dependency only when ConfigMap is supported
       chart.node.addDependency(props.cluster.awsAuth);
