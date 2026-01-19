@@ -405,6 +405,14 @@ export class BucketDeployment extends Construct {
       logGroup: props.logGroup,
     });
 
+    // Ensure that a custom log group is not deleted before the Lambda function completes.
+    // Without this dependency, CloudFormation may delete the log group before the Lambda
+    // finishes executing during stack deletion, causing AWS Lambda to recreate it.
+    // See https://github.com/aws/aws-cdk/issues/35632
+    if (props.logGroup) {
+      handler.node.addDependency(props.logGroup);
+    }
+
     const handlerRole = handler.role;
     if (!handlerRole) { throw new ValidationError('lambda.SingletonFunction should have created a Role', this); }
     this.handlerRole = handlerRole;
